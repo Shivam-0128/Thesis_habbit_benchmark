@@ -1,2 +1,8 @@
 node_modules/
 results/
+repos/
+builds.csv
+trial.csv
+members*.json
+save-requests.json
+*_log.txt
