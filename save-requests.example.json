@@ -1,0 +1,13 @@
+{
+  "_comment": "One list per build id of builds.csv. Each entry: the HTTP method, a JavaScript regular expression that the full request URL must match, and the save action(s) it belongs to: 3 = add habit, 5 = tick a box, 9 = post a comment. Copy the method and URL from the dry run output ([matches] shows which entries already match). Keys starting with _ are ignored. The URLs below are made-up examples.",
+  "lovable-1": [
+    { "method": "POST", "url": "^https://abcdefghijkl\\.supabase\\.co/rest/v1/habits(\\?|$)", "actions": [3] },
+    { "method": "POST", "url": "^https://abcdefghijkl\\.supabase\\.co/rest/v1/habit_checkins(\\?|$)", "actions": [5] },
+    { "method": "POST", "url": "^https://abcdefghijkl\\.supabase\\.co/rest/v1/comments(\\?|$)", "actions": [9] }
+  ],
+  "replit-1": [
+    { "method": "POST", "url": "^https://your-replit-app-1\\.replit\\.app/api/habits$", "actions": [3] },
+    { "method": "POST", "url": "^https://your-replit-app-1\\.replit\\.app/api/habits/\\d+/ticks$", "actions": [5] },
+    { "method": "POST", "url": "^https://your-replit-app-1\\.replit\\.app/api/habits/\\d+/comments$", "actions": [9] }
+  ]
+}

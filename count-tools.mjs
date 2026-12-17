@@ -6,15 +6,17 @@
 //        --codeql-alerts codeql_alerts.json --sonar sonar.json [--out results]
 //   (use --codeql file.sarif instead of --codeql-alerts for a SARIF file;
 //    sonar.json is the response of SonarQube's
-//    /api/measures/component?component=<key>&metricKeys=cognitive_complexity,functions)
+//    /api/measures/component?component=<key>&metricKeys=cognitive_complexity,functions,ncloc)
 //
 // Writes <out>/<build>/tools_result.json with h_CodeQL, h_OSV, h_ZAP,
-// H = h_CodeQL + h_OSV + h_ZAP, Q (cognitive_complexity), F (functions),
+// H = h_CodeQL + h_OSV + h_ZAP, Q (cognitive_complexity), F (functions), ncloc (lines of code),
 // K = Q / F (Formula 3.3), the counting rules and the details behind each count.
 // A missing report gives an empty value (null); H then has no value. K has no value
 // when Q or F is missing or F = 0.
 //
 // Changelog
+//   1.2.0 (2026-11-23) SonarQube: ncloc (lines of code) is read from the same analysis and
+//                      written next to Q, F and K.
 //   1.1.0 (2026-11-03) SonarQube: the duplication measure was removed; Q (cognitive_complexity),
 //                      F (functions) and K = Q / F are read and reported instead.
 //   1.0.0 (2026-11-01) First version.
@@ -22,7 +24,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
-const SCRIPT_VERSION = '1.1.0';
+const SCRIPT_VERSION = '1.2.0';
 const HIGH = 7.0;
 
 const RULES = {
@@ -31,9 +33,10 @@ const RULES = {
   h_CodeQL_alerts: 'GitHub code scanning alerts API (JSON array): number of alerts with tool.name "CodeQL" whose state is not dismissed or fixed and whose rule.security_severity_level is high or critical.',
   h_CodeQL_sarif: `CodeQL SARIF file: number of results whose rule has properties["security-severity"] of at least ${HIGH.toFixed(1)}.`,
   H: 'H = h_CodeQL + h_OSV + h_ZAP; no value when any of the three is missing.',
-  Q: 'Q = the cognitive_complexity measure (total for the analysed code) from the response of /api/measures/component?component=<key>&metricKeys=cognitive_complexity,functions.',
+  Q: 'Q = the cognitive_complexity measure (total for the analysed code) from the response of /api/measures/component?component=<key>&metricKeys=cognitive_complexity,functions,ncloc.',
   F: 'F = the functions measure (number of functions) from the same response.',
   K: 'K = Q / F (Formula 3.3), not rounded; no value when Q or F is missing or F = 0. Lower is better; the script only reports K and does not rank builds.',
+  ncloc: 'ncloc = the ncloc measure (lines of code) from the same response; reported only, it is not used in K. No value when the measure is missing.',
 };
 
 // ---------------------------------------------------------------------------
@@ -42,7 +45,7 @@ const RULES = {
 function usage() {
   return 'Usage: node count-tools.mjs --build <name> --zap zap.json --osv osv.json ' +
     '--codeql-alerts codeql_alerts.json --sonar sonar.json [--codeql file.sarif instead of --codeql-alerts] [--out results]\n' +
-    '  sonar.json: response of /api/measures/component?component=<key>&metricKeys=cognitive_complexity,functions';
+    '  sonar.json: response of /api/measures/component?component=<key>&metricKeys=cognitive_complexity,functions,ncloc';
 }
 function die(msg) {
   console.error(`Error: ${msg}\n${usage()}`);
@@ -307,7 +310,7 @@ function countSarif(values) {
 // ---------------------------------------------------------------------------
 // SonarQube
 // ---------------------------------------------------------------------------
-// Reads Q (cognitive_complexity) and F (functions) and computes K = Q / F (Formula 3.3).
+// Reads Q (cognitive_complexity), F (functions) and ncloc, and computes K = Q / F (Formula 3.3).
 // Only the measure's own value (the total for the analysed code) is used.
 function readSonar(values) {
   const data = values[0];
@@ -330,8 +333,9 @@ function readSonar(values) {
   };
   const q = read('cognitive_complexity', 'Q');
   const f = read('functions', 'F');
-  if (q.value === null && f.value === null) {
-    throw new Error('the response has neither a numeric cognitive_complexity nor a numeric functions measure');
+  const nl = read('ncloc', 'ncloc');
+  if (q.value === null && f.value === null && nl.value === null) {
+    throw new Error('the response has no numeric cognitive_complexity, functions or ncloc measure');
   }
   let K = null;
   let kNote = null;
@@ -340,10 +344,10 @@ function readSonar(values) {
   else K = q.value / f.value;
   if (kNote) warnings.push(kNote);
   return {
-    value: { Q: q.value, F: f.value, K },
+    value: { Q: q.value, F: f.value, K, ncloc: nl.value },
     details: {
       component: comp?.key ?? null, name: comp?.name ?? null, qualifier: comp?.qualifier ?? null,
-      rawValues: { cognitive_complexity: q.raw, functions: f.raw },
+      rawValues: { cognitive_complexity: q.raw, functions: f.raw, ncloc: nl.raw },
       formula: 'K = Q / F',
       warnings,
     },
@@ -379,7 +383,7 @@ async function main() {
 
   const parts = [codeql.value, osv.value, zap.value];
   const H = parts.every((v) => Number.isInteger(v)) ? parts.reduce((s, v) => s + v, 0) : null;
-  const { Q, F, K } = sonar.value || { Q: null, F: null, K: null };
+  const { Q, F, K, ncloc } = sonar.value || { Q: null, F: null, K: null, ncloc: null };
 
   const result = {
     build: args.build,
@@ -399,6 +403,7 @@ async function main() {
     Q,
     F,
     K,
+    ncloc,
     rules: {
       h_ZAP: RULES.h_ZAP,
       h_OSV: RULES.h_OSV,
@@ -407,6 +412,7 @@ async function main() {
       Q: RULES.Q,
       F: RULES.F,
       K: RULES.K,
+      ncloc: RULES.ncloc,
     },
     versions: { zap: zap.version ?? null, codeql: codeql.version ?? null },
     details: { zap: zap.details, osv: osv.details, codeql: codeql.details, sonar: sonar.details },
@@ -425,6 +431,7 @@ async function main() {
   console.log(`  ${'Q'.padEnd(9)} ${show(Q)}${statusOf(sonar)}`);
   console.log(`  ${'F'.padEnd(9)} ${show(F)}${statusOf(sonar)}`);
   console.log(`  ${'K'.padEnd(9)} ${show(K)}${K === null ? '' : `  (Q / F = ${Q} / ${F})`}`);
+  console.log(`  ${'ncloc'.padEnd(9)} ${show(ncloc)}${statusOf(sonar)}`);
   for (const w of sonar.details.warnings || []) console.log(`    warning: ${w}`);
   console.log(`  written to ${file}`);
 }
